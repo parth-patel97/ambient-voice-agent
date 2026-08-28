@@ -1,6 +1,8 @@
 import { NextRequest } from "next/server";
 import { admin } from "@/lib/supabase";
 import { eleven, AGENT_ID } from "@/lib/elevenlabs";
+import { sweepAbandoned } from "@/lib/abandon";
+import { after } from "next/server";
 
 // Create a session row + mint a short-lived WebRTC token for the private agent.
 export async function POST(req: NextRequest) {
@@ -28,6 +30,8 @@ export async function POST(req: NextRequest) {
     console.error("[session/start]", error);
     return Response.json({ error: "db" }, { status: 500 });
   }
+
+  after(() => sweepAbandoned().catch((e) => console.error("[sweep]", e)));
 
   return Response.json({ sessionId: data.id, token });
 }
