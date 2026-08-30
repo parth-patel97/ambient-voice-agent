@@ -2,7 +2,10 @@ import { NextRequest } from "next/server";
 import { admin } from "@/lib/supabase";
 import { backfillTranscript } from "@/lib/transcript";
 
-// Called by the browser on disconnect. Marks the session done and pulls the final transcript.
+// Called by the browser on disconnect. Marks the session done and pulls the final
+// transcript — which means polling ElevenLabs until it finishes processing.
+export const maxDuration = 60;
+
 export async function POST(req: NextRequest) {
   const { sessionId } = await req.json().catch(() => ({}));
   if (!sessionId) return Response.json({ error: "bad sessionId" }, { status: 400 });

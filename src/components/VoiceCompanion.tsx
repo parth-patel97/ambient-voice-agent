@@ -26,13 +26,24 @@ function Companion() {
   const heartbeat = useRef<ReturnType<typeof setInterval> | null>(null);
   const starting = useRef(false);
 
-  const endSession = useCallback(() => {
+  const endSession = useCallback((viaBeacon = false) => {
     if (heartbeat.current) clearInterval(heartbeat.current);
     heartbeat.current = null;
     const id = sessionId.current;
     if (!id) return;
     sessionId.current = null;
-    navigator.sendBeacon?.("/api/session/end", JSON.stringify({ sessionId: id }));
+    const body = JSON.stringify({ sessionId: id });
+    if (viaBeacon && navigator.sendBeacon) {
+      navigator.sendBeacon("/api/session/end", body);
+    } else {
+      // page still open — a real request so the server can wait for the transcript
+      fetch("/api/session/end", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+        keepalive: true,
+      }).catch(() => {});
+    }
   }, []);
 
   const conversation = useConversation({
@@ -112,11 +123,11 @@ function Companion() {
   }, [phase, start]);
 
   useEffect(() => {
-    const onLeave = () => endSession();
+    const onLeave = () => endSession(true);
     window.addEventListener("pagehide", onLeave);
     return () => {
       window.removeEventListener("pagehide", onLeave);
-      endSession();
+      endSession(true);
     };
   }, [endSession]);
 
