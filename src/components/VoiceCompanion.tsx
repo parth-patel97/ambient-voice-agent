@@ -2,6 +2,7 @@
 
 import { ConversationProvider, useConversation } from "@elevenlabs/react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Robot } from "./Robot";
 
 const VISITOR_KEY = "vc_visitor_id";
 
@@ -23,6 +24,7 @@ function Companion() {
   const [draft, setDraft] = useState("");
   const sessionId = useRef<string | null>(null);
   const heartbeat = useRef<ReturnType<typeof setInterval> | null>(null);
+  const starting = useRef(false);
 
   const endSession = useCallback(() => {
     if (heartbeat.current) clearInterval(heartbeat.current);
@@ -38,13 +40,15 @@ function Companion() {
       endSession();
       setPhase("ended");
     },
-    onError: (e: unknown) => {
-      setError(typeof e === "string" ? e : "Something went wrong. Try again.");
+    onError: () => {
+      setError("Connection dropped. Tap to try again.");
       setPhase("idle");
     },
   });
 
   const start = useCallback(async () => {
+    if (starting.current || phase === "connecting" || phase === "live") return;
+    starting.current = true;
     setError(null);
     setPhase("connecting");
     try {
@@ -77,15 +81,35 @@ function Companion() {
         }
       }, 20_000);
     } catch (e) {
-      console.error(e);
       setError(
         e instanceof DOMException && e.name === "NotAllowedError"
-          ? "Microphone blocked. Allow it, or type instead."
-          : "Couldn't start. Try again.",
+          ? "Microphone blocked. Allow it in your browser, or type instead."
+          : "Couldn't connect. Tap to retry.",
       );
       setPhase("idle");
+    } finally {
+      starting.current = false;
     }
-  }, [conversation]);
+  }, [conversation, phase]);
+
+  // Auto-start: try immediately, then fall back to the first interaction anywhere.
+  useEffect(() => {
+    start();
+  }, [start]);
+
+  useEffect(() => {
+    if (phase !== "idle") return;
+    const kick = () => start();
+    const opts = { once: true, capture: true } as const;
+    window.addEventListener("pointerdown", kick, opts);
+    window.addEventListener("keydown", kick, opts);
+    window.addEventListener("touchstart", kick, opts);
+    return () => {
+      window.removeEventListener("pointerdown", kick, opts);
+      window.removeEventListener("keydown", kick, opts);
+      window.removeEventListener("touchstart", kick, opts);
+    };
+  }, [phase, start]);
 
   useEffect(() => {
     const onLeave = () => endSession();
@@ -96,8 +120,6 @@ function Companion() {
     };
   }, [endSession]);
 
-  const stop = useCallback(() => conversation.endSession(), [conversation]);
-
   const sendText = useCallback(() => {
     const t = draft.trim();
     if (!t) return;
@@ -105,43 +127,33 @@ function Companion() {
     setDraft("");
   }, [draft, conversation]);
 
-  const speaking = conversation.isSpeaking;
-  const orbState =
+  const robotState =
     phase === "connecting"
       ? "thinking"
       : phase === "live"
-        ? speaking
+        ? conversation.isSpeaking
           ? "speaking"
           : "listening"
         : "idle";
 
   return (
-    <div className="flex flex-col items-center gap-8">
+    <div className="flex flex-col items-center">
       <button
         type="button"
-        onClick={phase === "idle" || phase === "ended" ? start : stop}
-        disabled={phase === "connecting"}
+        onClick={phase === "live" ? () => conversation.endSession() : start}
         aria-label={phase === "live" ? "End conversation" : "Start conversation"}
-        className="group relative flex h-44 w-44 items-center justify-center rounded-full outline-none disabled:cursor-wait"
+        className="rounded-3xl outline-none focus-visible:ring-2 focus-visible:ring-white/40"
       >
-        <span className={`orb orb-${orbState}`} />
-        <span className="relative z-10 text-sm font-medium text-white/80">
-          {phase === "idle" && "Tap to talk"}
-          {phase === "connecting" && "Connecting…"}
-          {phase === "live" && (speaking ? "Speaking" : "Listening")}
-          {phase === "ended" && "Tap to talk again"}
-        </span>
+        <Robot state={robotState} />
       </button>
 
-      {phase === "live" && (
-        <button
-          type="button"
-          onClick={() => setShowText((v) => !v)}
-          className="text-xs text-white/40 underline-offset-4 hover:underline"
-        >
-          {showText ? "Hide text input" : "Type instead"}
-        </button>
-      )}
+      <p className="mt-2 h-4 text-[11px] uppercase tracking-[0.35em] text-white/30">
+        {phase === "idle" && "tap to begin"}
+        {phase === "connecting" && "connecting"}
+        {phase === "ended" && "tap to restart"}
+      </p>
+
+      {error && <p className="mt-3 max-w-xs text-center text-xs text-rose-300/70">{error}</p>}
 
       {phase === "live" && showText && (
         <form
@@ -149,25 +161,33 @@ function Companion() {
             e.preventDefault();
             sendText();
           }}
-          className="flex w-72 gap-2"
+          className="mt-6 flex w-72 gap-2"
         >
           <input
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="Type your reply…"
+            placeholder="Type your reply"
             autoFocus
-            className="flex-1 rounded-md border border-white/15 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-white/30 outline-none focus:border-white/30"
+            className="flex-1 rounded-md border border-white/15 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-white/25 outline-none focus:border-white/30"
           />
-          <button
-            type="submit"
-            className="rounded-md bg-white/15 px-3 py-2 text-sm text-white hover:bg-white/25"
-          >
+          <button type="submit" className="rounded-md bg-white/15 px-3 py-2 text-sm hover:bg-white/25">
             Send
           </button>
         </form>
       )}
 
-      {error && <p className="max-w-xs text-xs text-rose-300/80">{error}</p>}
+      <div className="fixed inset-x-0 bottom-0 flex items-center justify-between px-5 py-4 text-[11px] text-white/25">
+        <span>Not recorded — transcript only</span>
+        {phase === "live" && (
+          <button
+            type="button"
+            onClick={() => setShowText((v) => !v)}
+            className="text-white/35 hover:text-white/60"
+          >
+            {showText ? "hide keyboard" : "type instead"}
+          </button>
+        )}
+      </div>
     </div>
   );
 }
